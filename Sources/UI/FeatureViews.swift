@@ -6,7 +6,7 @@ extension Runtime {
         guard prefs.enabled.contains(f.id) else {return "已关闭"}
         if prefs.paused {return "已全部暂停"}
         if prefs.muted.contains(f.group) {return "本组已暂停"}
-        if f.needsWin && prefs.winKey == .none {return "等待选择 Win 键"}
+        if f.needsWin && prefs.winKey == .none && prefs.binding(f.id)==nil {return "等待选择 Win 键"}
         if f.needsScreen && displayCount < 2 {return "等待扩展屏"}
         if !active {return status}
         return "已开启"
@@ -36,9 +36,9 @@ struct FeatureRow: View {
                         }.font(.system(size:12)).foregroundStyle(.secondary)
                     }
                     Spacer(minLength:4)
-                    KeyCaps(feature.keyLabel(model.prefs.winKey))
+                    KeyCaps(model.prefs.label(feature))
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).help(feature.detail)
+            }.buttonStyle(.plain).help(feature.detail).accessibilityLabel("设置"+feature.title)
             Toggle(feature.title,isOn:model.toggleBinding(feature)).toggleStyle(FeatureSwitch()).labelsHidden()
                 .accessibilityLabel(feature.title)
             Button(action:open) {
@@ -66,19 +66,20 @@ struct FeatureDetail: View {
                 Toggle(feature.title,isOn:model.toggleBinding(feature)).toggleStyle(FeatureSwitch()).labelsHidden()
             }
             HStack {
-                KeyCaps(feature.keyLabel(model.prefs.winKey))
+                KeyCaps(model.prefs.label(feature))
                 Spacer()
                 Text(model.subtitle(feature)).foregroundStyle(.secondary)
             }
             Text(feature.detail).helper()
-            if feature.needsWin && model.prefs.winKey == .none {
+            if feature.id != "wheel" { ShortcutEditor(model:model,feature:feature) }
+            if feature.needsWin && model.prefs.winKey == .none && model.prefs.binding(feature.id)==nil {
                 Text("请在「设备与校准」中选择代替 Win 的按键。").helper()
             }
             Divider()
             ScrollView {
                 ExclusionList(model:model,id:feature.id)
             }
-        }.padding(25).frame(width:480,height:496)
+        }.padding(25).frame(width:540,height:510)
     }
 }
 

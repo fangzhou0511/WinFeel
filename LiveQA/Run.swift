@@ -157,7 +157,7 @@ struct QAError:Error,CustomStringConvertible {
                 try await runWindowQA(self)
             #endif
             #if SYSTEM_TEST
-            case "system","system2","screen","wheel","capture":
+            case "system","system2","screen","wheel","capture","snap","upgrade":
                 try await startFixture()
                 try await runSystemQA(self)
             #endif

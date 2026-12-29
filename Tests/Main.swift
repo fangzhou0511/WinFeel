@@ -3,6 +3,8 @@ import SwiftUI
 @main struct Verification {
     @MainActor static func main() throws {
         try runCoreTests()
+        try verifyUpgrades()
+        if CommandLine.arguments.contains("--bench") {verifySpeed()}
         print("✓ \(Feature.all.count) 个操作和 \(Feature.all.count*(Feature.all.count-1)) 个交叉场景，保护规则与配置存储")
         try runTapTests()
         print("✓ 合成事件序列、修饰键、侧键、滚动过滤")
@@ -156,7 +158,7 @@ import SwiftUI
         try FileManager.default.createDirectory(at:out,withIntermediateDirectories:true)
         let pages: [(String,Page)] = [
             ("欢迎",.overview),("概览",.overview),("快捷键",.group(0)),("窗口布局",.group(3)),
-            ("鼠标",.group(4)),("试用区",.practice),("设备",.devices),("权限",.general),("应用例外",.exceptions),
+            ("方案",.profiles),("诊断",.tuning),("切窗",.group(2)),("鼠标",.group(4)),("试用区",.practice),("设备",.devices),("权限",.general),("应用例外",.exceptions),
             ("小窗口",.group(5)),("深色",.group(1))
         ]
         for (name,page) in pages {

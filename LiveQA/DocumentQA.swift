@@ -238,6 +238,19 @@ private final class TextTrial {
     func document(_ id:String,_ key:Int) async throws {
         var outcomes = [Bool]()
         var messages = [String]()
+        if id == "newdoc" && qa.stage == "new" {
+            try await qa.configure([])
+            guard isOwn && windows.count==1 else {throw QAError("newdoc baseline")}
+            try await qa.key(45,.maskCommand)
+            try await qa.wait(0.7)
+            guard !isOwn, windows.count==2,role=="AXTextArea",let e=input,
+                  read(e,kAXValueAttribute) as? String=="",let c=current,!CFEqual(c,window),
+                  let btn=ax(c,"AXCloseButton") else {throw QAError("native Cmd+N did not produce empty window")}
+            print("Native Cmd+N opened one empty document")
+            AXUIElementPerformAction(btn,kAXPressAction as CFString)
+            try await qa.wait(0.65)
+            guard isOwn else {throw QAError("baseline not restored")}
+        }
         for enabled in [true,false] {
             try await qa.configure(enabled ? [id] : [])
             if id != "newdoc" {try await setup(id)}

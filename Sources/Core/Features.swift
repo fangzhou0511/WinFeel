@@ -128,6 +128,7 @@ struct Preferences: Codable, Equatable {
     var excluded: Set<String> = []
     var exceptions: [String:Set<String>] = [:]
     var winKey: WinKey = .none
+    var upgrades: Upgrades?
 
     mutating func choose(_ id: String, _ value: Bool) {
         guard Feature.byID[id] != nil else { return }
@@ -166,7 +167,7 @@ struct Preferences: Codable, Equatable {
     }
     func selected(_ id: String, app: String = "") -> Bool {
         guard setup, !paused, enabled.contains(id), let f = Feature.byID[id],
-              !muted.contains(f.group), !f.needsWin || winKey != .none else { return false }
+              !muted.contains(f.group), !f.needsWin || winKey != .none || binding(id) != nil else { return false }
         return !excluded.contains(app) && exceptions[id]?.contains(app) != true
     }
     var runningIDs: Set<String> { enabled.filter { selected($0) } }
@@ -189,18 +190,12 @@ struct PreferencesDisk {
     func finishSession() {try? FileManager.default.removeItem(at:marker)}
     func load() throws -> Preferences {
         guard FileManager.default.fileExists(atPath: file.path) else {return Preferences()}
-        let prefs = try JSONDecoder().decode(Preferences.self, from: Data(contentsOf:file))
-        guard prefs.version == 1, prefs.enabled.isSubset(of: Set(Feature.byID.keys)) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        return prefs
+        return try Preferences.decodeChecked(Data(contentsOf:file))
     }
     func save(_ settings: Preferences) throws {
         let dir = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at:dir, withIntermediateDirectories:true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
-        let data = try encoder.encode(settings)
+        let data = try settings.exported()
         if FileManager.default.fileExists(atPath:file.path), let old = try? Data(contentsOf:file),
            (try? load()) != nil, old != data {
             try old.write(to:backup.file,options:.atomic)

@@ -10,6 +10,30 @@ final class InputBridge {
     private var ticket: (UInt64, pid_t)?
     var send: ((String, pid_t) -> Void)?
 
+    var drag:((CGEventType,CGPoint,pid_t)->Void)?
+    private var samples=[UInt64]()
+    private var cursor=0
+    private var lastMove:UInt64=0
+    var timings:[UInt64] {lock.withLock {samples}}
+    var arrows:Bool {lock.withLock {context?.allowed == true && context?.prefs.has(.arrows)==true}}
+    func resetStats() {lock.withLock {samples.removeAll();cursor=0}}
+
+    func pointer(_ type:CGEventType,_ event:CGEvent) {
+        lock.lock()
+        guard let ctx=context,ctx.allowed,!ctx.prefs.activeZones.isEmpty else {lock.unlock();return}
+        if type == .leftMouseDragged {
+            guard event.timestamp > lastMove + 12_000_000 else {lock.unlock();return}
+            lastMove=event.timestamp
+        }
+        let stamp=revision
+        lock.unlock()
+        let point=event.location
+        DispatchQueue.main.async { [weak self] in
+            guard let self, lock.withLock({self.revision==stamp}) else {return}
+            drag?(type,point,ctx.focus.pid)
+        }
+    }
+
     func update(_ context: Rules.Context?) {
         lock.lock(); defer { lock.unlock() }
         revision &+= 1
@@ -23,7 +47,16 @@ final class InputBridge {
         let version = revision
         lock.unlock()
         guard let current else { return .pass }
+        let start=current.prefs.has(.diagnostics) ? DispatchTime.now().uptimeNanoseconds : 0
         let plan = current.decide(input)
+        if start != 0 {
+            let elapsed=DispatchTime.now().uptimeNanoseconds-start
+            lock.withLock {
+                guard version==revision else {return}
+                if samples.count<512 {samples.append(elapsed)}
+                else {samples[cursor]=elapsed;cursor=(cursor+1)%512}
+            }
+        }
         switch plan {
         case .pass: break
         case .command,.switchStep:
@@ -67,6 +100,19 @@ final class Runtime: ObservableObject {
     @Published private(set) var notice: String?
     @Published private(set) var lastPreferences: Preferences?
     @Published private(set) var temporarilyExcluded: Set<pid_t> = []
+    @Published var requestPage:String?
+    @Published var inspection:String?
+    var timings:[UInt64] {bridge.timings}
+    func snapshotDescription()->String {
+        let f=currentFocus
+        guard active, let app=NSWorkspace.shared.frontmostApplication,app.processIdentifier==f.pid else {return status+" · 暂无已核实的前台应用"}
+        let name=app.localizedName ?? "当前应用"
+        if temporarilyExcluded.contains(f.pid) {return name+" · 临时暂停"}
+        if prefs.excluded.contains(f.bundle) {return name+" · 在应用例外中"}
+        if IsSecureEventInputEnabled() || !Rules.Context(prefs,f).allowed {return name+" · 保护状态或焦点不明，保留原键"}
+        let skipped=prefs.runningIDs.filter{prefs.exceptions[$0]?.contains(f.bundle)==true}.count
+        return name+" · 已识别焦点，单项例外 "+String(skipped)+" 个。实际生效取决于光标和选区。"
+    }
     var stateChanged: (() -> Void)?
     var pendingConfirmation: ((Feature) -> Void)?
     private let disk: PreferencesDisk?
@@ -86,7 +132,7 @@ final class Runtime: ObservableObject {
     }
     private lazy var tap: InputTap = {
         let target = bridge
-        return InputTap(decide: { target.decide($0) }, dispatch: { target.dispatch($0) },
+        let input = InputTap(decide: { target.decide($0) }, dispatch: { target.dispatch($0) },
                         failure: { [weak self] message in
             DispatchQueue.main.async {
                 guard let self, self.active else { return }
@@ -94,6 +140,9 @@ final class Runtime: ObservableObject {
                 self.halt()
             }
         })
+        input.pointer={target.pointer($0,$1)}
+        input.arrows={target.arrows}
+        return input
     }()
 
     init(disk: PreferencesDisk? = .standard, preview: Preferences? = nil) {
@@ -114,6 +163,10 @@ final class Runtime: ObservableObject {
                 fault = "配置损坏，已暂停。若有有效备份则已载入，请检查后再恢复。"
             }
         }
+        bridge.drag = { [weak self] type,point,pid in
+            guard let self,active,currentFocus.pid==pid else {return}
+            windows.pointer(type,point:point,pid:pid,zones:prefs.activeZones)
+        }
         bridge.send = { [weak self] action,pid in self?.perform(action,pid:pid) }
         windows.feedback = { [weak self] message in
             DispatchQueue.main.async { self?.show(message) }
@@ -121,14 +174,14 @@ final class Runtime: ObservableObject {
     }
 
     private var canRunHere: Bool {
-        prefs.runningIDs.contains { displayCount > 1 || Feature.byID[$0]?.needsScreen != true }
+        !prefs.activeZones.isEmpty || prefs.runningIDs.contains { displayCount > 1 || Feature.byID[$0]?.needsScreen != true }
     }
 
     var status: String {
         if !prefs.setup { return "等待设置" }
         if prefs.paused { return "已暂停" }
         if fault != nil { return "需要检查" }
-        if prefs.runningIDs.isEmpty { return "没有待启用的操作" }
+        if prefs.runningIDs.isEmpty && prefs.activeZones.isEmpty { return "没有待启用的操作" }
         if !canRunHere { return "等待扩展屏" }
         if !trusted || !canPost { return "等待授权" }
         return active ? "运行中" : "未运行"
@@ -222,9 +275,10 @@ final class Runtime: ObservableObject {
     private func applyServices() {
         guard active else { return }
         let controls = ["left","right","restore","fill","mini","screenL","screenR","closeWindow"].contains { prefs.selected($0) }
+        windows.extras=prefs.options.extras
         windows.setTrackingSwitches(prefs.canTrackWindows)
         windows.setCloseEnabled(prefs.selected("closeWindow"))
-        windows.setEnabled(controls || prefs.canTrackWindows)
+        windows.setEnabled(controls || prefs.canTrackWindows || !prefs.activeZones.isEmpty)
         refreshSnapshot()
     }
 
@@ -242,7 +296,7 @@ final class Runtime: ObservableObject {
               old.singleSelection != f.singleSelection || old.hasSelection != f.hasSelection else { return }
         currentFocus = f
         refreshSnapshot()
-        if old.pid != f.pid || f.kind == .secure || f.kind == .dialog {
+        if old.pid != f.pid || f.kind == .secure || f.kind == .dialog || f.kind == .unknown {
             windows.cancel(); tap.cancelPending()
         }
     }
@@ -269,6 +323,7 @@ final class Runtime: ObservableObject {
         bridge.update(nil)
         if active { tap.cancelPending(); windows.cancel() }
         lastPreferences = batch ? prefs : nil
+        if !next.has(.diagnostics) {bridge.resetStats()}
         prefs = next
         do {
             try disk?.save(next)

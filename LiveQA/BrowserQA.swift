@@ -209,7 +209,16 @@ private final class OfflineBrowserQA {
         case "refresh": try await qa.key(96, [.maskSecondaryFn])
         case "prev": try await qa.key(123, [.maskAlternate, .maskNumericPad, .maskSecondaryFn])
         case "next": try await qa.key(124, [.maskAlternate, .maskNumericPad, .maskSecondaryFn])
-        case "mb", "mf": try await qa.side(id == "mb" ? 3 : 4, at: position())
+        case "mb", "mf":
+            let point=try position()
+            var hit:AXUIElement?, owner:pid_t=0
+            guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit) == .success,
+                  let hit, AXUIElementGetPid(hit,&owner) == .success,owner == qa.pid else {throw error("离线页面被遮挡")}
+            let old=CGEvent(source:nil)?.location
+            CGWarpMouseCursorPosition(point)
+            defer { if let old,CGEvent(source:nil)?.location == point {CGWarpMouseCursorPosition(old)} }
+            try await qa.wait(0.15)
+            try await qa.side(id == "mb" ? 3 : 4, at:point)
         default: throw error("未定义的测试项目。")
         }
     }

@@ -113,7 +113,7 @@ struct Welcome: View {
             VStack(alignment:.leading,spacing:24) {
                 HStack(spacing:12) {
                     AppMark(size:40)
-                    Text("Win手感").font(.system(size:21,weight:.bold))
+                    Text("Win手感 for Mac").font(.system(size:21,weight:.bold))
                 }
                 Text("在 Mac 上沿用\nWindows 操作习惯")
                     .font(.system(size:37, weight:.bold)).lineSpacing(3)

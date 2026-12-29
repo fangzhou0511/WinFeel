@@ -63,7 +63,7 @@ final class WinFeelApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             host.sizingOptions = [.minSize]
             let main = NSWindow(contentViewController:host)
             main.styleMask = [.titled,.closable,.resizable,.miniaturizable]
-            main.title = "Win手感"
+            main.title = "Win手感 — 在 Mac 上使用 Windows 快捷键、鼠标和窗口操作"
             main.isReleasedWhenClosed = false
             main.setContentSize(NSSize(width:1060,height:712))
             main.center()
@@ -120,10 +120,33 @@ final class WinFeelApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let verb = model.temporarilyExcluded.contains(pid) ? "恢复" : "临时暂停"
                 item("\(verb)「\(label)」",#selector(toggleApp(_:)),pid:pid)
             }
+            if model.prefs.has(.menu) {
+                menu.addItem(.separator())
+                item(model.prefs.enabled.contains("wheel") ? "关闭滚轮反转":"开启滚轮反转",#selector(toggleWheel))
+                if !model.prefs.options.zones.isEmpty {
+                    item("关闭全部拖动贴边",#selector(disableSnap))
+                }
+                if model.prefs.has(.presets) {item("切换习惯预设…",#selector(profiles))}
+                if model.lastPreferences != nil {item("撤销批量更改",#selector(undoSettings))}
+                item("检查当前应用…",#selector(inspectApp))
+            }
             if !model.active {item("重新检查权限",#selector(recheck))}
         }
         menu.addItem(.separator())
         item("退出 Win手感",#selector(quit),"q")
+    }
+    @objc private func toggleWheel() {
+        if let wheel=Feature.byID["wheel"] {
+            if !model.prefs.enabled.contains("wheel") {openSettings()}
+            model.set(wheel,!model.prefs.enabled.contains("wheel"))
+        }
+    }
+    @objc private func disableSnap() {model.update(batch:true){$0.options.zones.removeAll()}}
+    @objc private func undoSettings() {model.undoBatch()}
+    @objc private func profiles() {openSettings();model.requestPage="profiles"}
+    @objc private func inspectApp() {
+        model.inspection=model.snapshotDescription()
+        openSettings();model.requestPage="inspect"
     }
     @objc private func togglePause() {model.pause()}
     @objc private func toggleApp(_ sender:NSMenuItem) {

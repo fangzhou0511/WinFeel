@@ -30,6 +30,122 @@ private func onscreen(_ pid:pid_t)->[CGRect] {
 @MainActor func runSystemQA(_ qa:LiveQA) async throws {
     guard let app = qa.fixture,let w = sysNode(AXUIElementCreateApplication(qa.pid),kAXFocusedWindowAttribute),
           let original = sysGeometry(w) else {throw QAError("missing fixture")}
+    if qa.stage=="upgrade" {
+        guard qa.package==nil else {throw QAError("use isolated runner")}
+        var p=Preferences(setup:true,enabled:["home"])
+        p.options.bindings["home"]=Chord(40,[.maskControl,.maskShift])
+        p.set(.diagnostics,true)
+        var out=[String]()
+        for enabled in [false,true,false] {
+            qa.model.update { $0=p; $0.set(.custom,enabled) }
+            try await qa.wait(0.6)
+            qa.clearReceived()
+            try await qa.key(40,[.maskControl,.maskShift])
+            out.append(qa.received)
+        }
+        qa.record("custom",on:out[1].hasPrefix("key 123 "),off:out[0].hasPrefix("key 40 ") && out[0]==out[2],detail:"\(out)")
+        let count=qa.model.timings.count
+        qa.model.update {$0.set(.diagnostics,false)}
+        qa.record("stats",on:count>0,off:qa.model.timings.isEmpty,detail:"samples \(count)")
+        p.enabled=["switch"]
+        p.options.bindings=["switch":Chord(40,.maskControl)]
+        for option in [Extra.compact,.hideTitles,.sameApp,.sameDisplay,.fast,.arrows] {p.set(option,true)}
+        qa.model.update {$0=p}
+        try await qa.wait(0.55)
+        try await qa.key(40,.maskControl)
+        func panel()->NSWindow? { NSApp.windows.first{$0 is WindowPicker && $0.isVisible} }
+        func selected()->Int? {
+            panel()?.contentView?.subviews.compactMap{($0 as? NSTextField)?.stringValue}.first(where:{$0.contains(" / ")}).flatMap{Int($0.prefix(1))}
+        }
+        let compact=panel()?.frame.width==366
+        let privacy=panel()?.contentView?.subviews.compactMap{$0 as? NSButton}.allSatisfy{$0.title.hasPrefix("窗口")}==true
+        let first=selected()
+        try await qa.key(124,.maskControl)
+        let next=selected()
+        try await qa.key(124,.maskControl)
+        let e=CGEvent(keyboardEventSource:nil,virtualKey:59,keyDown:false)!
+        e.type = .flagsChanged; e.flags=[]
+        try qa.post([e])
+        try await qa.wait(0.65)
+        let other=sysNode(AXUIElementCreateApplication(qa.pid),kAXFocusedWindowAttribute)
+        let moved=other.map{!CFEqual($0,w)}==true
+        qa.model.update {$0=Preferences(setup:true)}
+        try await qa.wait(0.3)
+        qa.clearReceived()
+        try await qa.key(40,.maskControl)
+        qa.record("picker",on:compact && privacy && first==2 && next==1 && moved,off:panel()==nil && qa.received.hasPrefix("key 40 "),detail:"compact \(compact) privacy \(privacy) index \(first ?? -1)→\(next ?? -1) committed \(moved)")
+        return
+    }
+    if qa.stage=="snap" {
+        guard qa.package==nil,let d=WindowDisplay.current().first,
+              (sysRead(w,kAXTitleAttribute) as? String)?.contains(qa.token)==true else {throw QAError("fixture only")}
+        let r=d.bounds
+        let prev=CGEvent(source:nil)!.location
+        var last=CGPoint.zero
+        defer {if CGEvent(source:nil)?.location==last {CGWarpMouseCursorPosition(prev)}}
+        let tests:[(SnapZone,CGFloat,CGFloat)]=[(.left,7,r.midY),(.right,r.maxX-7,r.midY),(.topLeft,29,29),(.topRight,r.maxX-29,29),(.bottomLeft,29,r.maxY-29),(.bottomRight,r.maxX-29,r.maxY-29),(.fill,r.midX,8)]
+        let filter=ProcessInfo.processInfo.environment["WF_ZONES"]?.split(separator:",").map(String.init)
+        for (zone,x,y) in tests where filter?.contains(zone.rawValue) ?? true {
+            var results=[Bool]()
+            for enabled in [true,false] {
+                try qa.checkTarget()
+                guard let f=sysNode(AXUIElementCreateApplication(qa.pid),kAXFocusedWindowAttribute),CFEqual(f,w) else {throw QAError("focus changed")}
+                var size=original.size, origin=original.origin
+                for _ in 0..<2 {
+                    AXUIElementSetAttributeValue(w,kAXSizeAttribute as CFString,AXValueCreate(.cgSize,&size)!)
+                    AXUIElementSetAttributeValue(w,kAXPositionAttribute as CFString,AXValueCreate(.cgPoint,&origin)!)
+                }
+                qa.model.update {p in
+                    p=Preferences(setup:true,enabled:["restore"],winKey:.right)
+                    if enabled {p.options.zones=[zone]}
+                }
+                try await qa.wait(0.45)
+                guard let now=sysGeometry(w),WindowLayout.matches(now,original) else {throw QAError("fixture reset failed")}
+                let point=CGPoint(x:now.minX+210,y:now.minY+18)
+                var hit:AXUIElement?,owner:pid_t=0
+                guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit) == .success,
+                      let hit,AXUIElementGetPid(hit,&owner) == .success,owner==qa.pid else {throw QAError("test title bar obscured")}
+                func mouse(_ type:CGEventType,_ pos:CGPoint) throws {
+                    let e=CGEvent(mouseEventSource:nil,mouseType:type,mouseCursorPosition:pos,mouseButton:.left)!
+                    e.flags=[];e.setIntegerValueField(.mouseEventClickState,value:1)
+                    try qa.post([e]);last=pos
+                }
+                try mouse(.mouseMoved,point)
+                try await qa.wait(0.08)
+                try mouse(.leftMouseDown,point)
+                var preview=false
+                do {
+                    try await qa.wait(0.14)
+                    for i in 1...8 {
+                        try mouse(.leftMouseDragged,CGPoint(x:point.x+(x-point.x)*CGFloat(i)/8,y:point.y+(y-point.y)*CGFloat(i)/8))
+                        try await qa.wait(0.025)
+                    }
+                    try await qa.wait(0.10)
+                    preview=NSApp.windows.contains{$0 is NSPanel && $0.isVisible}
+                    try mouse(.leftMouseUp,CGPoint(x:x,y:y))
+                } catch {
+                    let up=CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:last,mouseButton:.left)!
+                    up.post(tap:.cghidEventTap)
+                    throw error
+                }
+                try await qa.wait(0.55)
+                guard let final=sysGeometry(w) else {throw QAError("missing fixture frame")}
+                let landed=WindowLayout.matches(final,zone.frame(d))
+                print("DRAG",zone,enabled,"preview",preview,"landed",landed,final)
+                if enabled {
+                    try await qa.key(125,[],right:true)
+                    try await qa.wait(0.25)
+                    let restored=sysGeometry(w).map{WindowLayout.matches($0,original)}==true
+                    print("RESTORED",restored)
+                    results.append(preview && landed && restored)
+                } else {
+                    results.append(!preview && !landed && !WindowLayout.matches(final,original))
+                }
+            }
+            qa.record(zone.rawValue,on:results[0],off:results[1],detail:"preview, frame, restore and off")
+        }
+        return
+    }
     if qa.stage == "capture" {
         let area = CGRect(x: original.minX+70, y: original.minY+160, width: 80, height: 44)
         let start = area.origin

@@ -34,8 +34,14 @@ enum Rules {
         let app: String
         let allowed: Bool
         let hasScreen: Bool
+        private let custom: [Chord:String]
 
         init(_ prefs: Preferences, _ focus: FocusState, blocked: Bool = false, hasScreen: Bool = true) {
+            var shortcuts=[Chord:String]()
+            if let options=prefs.upgrades, options.extras.contains(.custom) {
+                for (id,key) in options.bindings where !options.suspended.contains(id) {shortcuts[key]=id}
+            }
+            custom=shortcuts
             self.prefs = prefs; self.focus = focus
             self.hasScreen = hasScreen
             app = focus.bundle.lowercased()
@@ -48,6 +54,18 @@ enum Rules {
 
         func decide(_ event: TapInput) -> TapPlan {
             guard allowed else { return .pass }
+            if !custom.isEmpty, let id=custom[Chord(event.key,event.flags)], let original=Chord.originals[id] {
+                return resolve(original, only:id)
+            }
+            return resolve(event, only:nil)
+        }
+
+        // Replay the semantic trigger through the same app/focus guards, scoped
+        // to one action so Finder copy and text copy can never invoke one another.
+        private func resolve(_ event:TapInput, only:String?) -> TapPlan {
+            func enabled(_ id:String)->Bool {
+                (only.map { $0 == id } ?? (prefs.binding(id) == nil)) && self.enabled(id)
+            }
             let key = event.key
             let flags = event.flags.intersection([.maskControl,.maskShift,.maskAlternate,.maskCommand])
             let browser = browsers.contains(app), editing = focus.kind == .editing
@@ -144,7 +162,7 @@ enum Rules {
             }
             let hasWin: Bool
             let mods = flags.subtracting(.maskShift)
-            switch prefs.winKey {
+            switch only == nil ? prefs.winKey : .right {
             case .none: hasWin = false
             case .right: hasWin = mods == .maskCommand && event.rightCommand && !event.leftCommand
             case .left: hasWin = mods == .maskCommand && event.leftCommand && !event.rightCommand

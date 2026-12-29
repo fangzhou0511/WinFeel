@@ -12,7 +12,7 @@ import AppKit
         let initial = try PreferencesDisk.standard.load()
         guard apps.count == 1,let app = apps.first,app.bundleURL?.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path,
               initial.setup, !initial.paused,initial.enabled.isEmpty, initial.winKey == .right,initial.excluded.isEmpty,
-              initial.exceptions.isEmpty,initial.muted.isEmpty else {throw QAError("需启动本地 Win手感，全关，代用键设为右 ⌘，无例外")}
+              initial.exceptions.isEmpty,initial.muted.isEmpty,initial.options==Upgrades() else {throw QAError("需启动本地 Win手感，全关，代用键设为右 ⌘，无例外")}
         instance = app
         root = AXUIElementCreateApplication(app.processIdentifier)
     }

@@ -19,6 +19,26 @@ final class WindowEngine {
     private var actions = WindowTicket()
     private var cycle: SwitchSession?
     private var panel: WindowPicker?
+    var extras=Set<Extra>()
+    private let drag=DragSnap()
+
+    func pointer(_ type:CGEventType,point:CGPoint,pid:pid_t,zones:Set<SnapZone>) {
+        guard enabled else {return}
+        drag.handle(type,point,pid:pid,zones:zones,show:extras.contains(.preview),queue:worker) {
+            [weak self] initial,end,zone,display in
+            guard let self else {return}
+            let ticket=actions
+            worker.asyncAfter(deadline:.now()+0.08) { [weak self,access] in
+                guard ticket.active else {return}
+                do {
+                    try access.perform(zone.rawValue,pid:pid,displays:initial.displays,ticket:ticket,
+                        submitted:ProcessInfo.processInfo.systemUptime,expectedClose:nil,drag:(initial,end,zone,display))
+                } catch {
+                    DispatchQueue.main.async { [weak self] in if ticket.active { self?.report(error) } }
+                }
+            }
+        }
+    }
 
     private final class SwitchSession {
         let pid: pid_t
@@ -109,7 +129,7 @@ final class WindowEngine {
         let session = SwitchSession(pid: pid)
         session.selection.step(reverse: reverse)
         cycle = session
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak session] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (extras.contains(.fast) ? 0.035 : 0.15)) { [weak self, weak session] in
             guard let self, let session, cycle === session, !session.released else { return }
             session.showPanel = true
             update(session)
@@ -117,8 +137,9 @@ final class WindowEngine {
 
         let displays = session.displays
         let ticket = session.ticket
+        let filters=extras
         worker.async { [weak self, weak session, access] in
-            let result = Result { try access.choices(originPID: pid, displays: displays, ticket: ticket) }
+            let result = Result { try access.choices(originPID: pid, displays: displays, ticket: ticket, filters:filters) }
             DispatchQueue.main.async { [weak self, weak session] in
                 guard let self, let session, cycle === session, ticket.active else { return }
                 switch result {
@@ -142,6 +163,7 @@ final class WindowEngine {
 
     /// Also invalidates layout actions queued before a configuration or permission change.
     func cancel() {
+        drag.cancel()
         endCycle()
         actions.invalidate()
         actions = WindowTicket()
@@ -164,7 +186,7 @@ final class WindowEngine {
             activate(session, index: index)
         } else if session.showPanel {
             if panel == nil { panel = WindowPicker() }
-            panel?.present(session.choices, selected: index) { [weak self, weak session] index in
+            panel?.present(session.choices, selected: index, compact:extras.contains(.compact)) { [weak self, weak session] index in
                 guard let self, let session, cycle === session, !session.released else { return }
                 session.released = true
                 panel?.dismiss()

@@ -36,6 +36,7 @@ struct Overview: View {
     var body: some View {
         VStack(alignment:.leading,spacing:17) {
             PageTitle("使用概览","已选 \(model.prefs.enabled.count) / \(Feature.all.count) 项。每个开关单独保存，暂时停用也会保留你的选择。")
+            if model.prefs.has(.dashboard) { Dashboard(model:model,route:route) }
             if !model.canPost || model.fault != nil {AccessCard(model:model)}
             if model.prefs.paused {
                 HStack {
@@ -178,7 +179,7 @@ struct General: View {
                     Button("退出 Win手感") {NSApp.terminate(nil)}
                 }
             }.card()
-            Text("Win手感 0.1.1 · 本地开发版").font(.caption).foregroundStyle(.secondary)
+            Text("Win手感 for Mac 0.2.0 · 本地开发版").font(.caption).foregroundStyle(.secondary)
         }
     }
 }

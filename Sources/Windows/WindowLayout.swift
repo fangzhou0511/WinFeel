@@ -67,7 +67,8 @@ struct WindowLayoutError: Error {
 
 enum WindowLayout {
     enum Position: String {
-        case left, right, fill
+        case left, right, fill, topLeft, topRight, bottomLeft, bottomRight
+        static func zone(_ z:SnapZone)->Self { Self(rawValue:z.rawValue)! }
 
         func frame(on screen: WindowDisplay) -> CGRect {
             let area = screen.usable
@@ -76,6 +77,7 @@ enum WindowLayout {
             case .left: return CGRect(x: area.minX, y: area.minY, width: split - area.minX, height: area.height)
             case .right: return CGRect(x: split, y: area.minY, width: area.maxX - split, height: area.height)
             case .fill: return area
+            default: return SnapZone(rawValue:rawValue)!.frame(screen)
             }
         }
     }

@@ -72,7 +72,8 @@ struct PracticeView: View {
         var probe = Preferences()
         probe.setup = true
         probe.winKey = input.rightCommand ? .right : input.leftCommand ? .left : .controlOption
-        let feature = Feature.all.first { item in
+        let custom=Feature.all.first{prefs.binding($0.id)==Chord(input.key,input.flags)}
+        let feature = custom ?? Feature.all.first { item in
             probe.enabled = [item.id]
             if case .pass = Rules.Context(probe, focus).decide(input) { return false }
             return true
@@ -81,7 +82,7 @@ struct PracticeView: View {
         guard let feature else {
             result = ("保留原操作", (side.isEmpty ? "此组合" : side) + " 在这个示例中没有匹配的快捷键。"); return
         }
-        let label = feature.keyLabel(probe.winKey)
+        let label = custom?.id == feature.id ? prefs.label(feature) : feature.keyLabel(probe.winKey)
         let plan = context.decide(input)
         if case .pass = plan {
             let why: String
@@ -89,7 +90,8 @@ struct PracticeView: View {
             else if prefs.paused { why = "所有操作已暂停" }
             else if prefs.excluded.contains(focus.bundle) || prefs.exceptions[feature.id]?.contains(focus.bundle) == true {
                 why = "已排除此应用"
-            } else if feature.needsWin && prefs.winKey == .none { why = "未设置 Win 代用键" }
+            } else if let c=prefs.binding(feature.id) {why = custom == nil ? "已改为 " + c.label : "未开启或不适用于此环境"}
+            else if feature.needsWin && prefs.winKey == .none { why = "未设置 Win 代用键" }
             else if feature.needsWin && prefs.winKey != probe.winKey { why = "与当前 Win 代用键不符" }
             else if feature.needsScreen && model.displayCount < 2 { why = "需要扩展显示器" }
             else if prefs.muted.contains(feature.group) { why = "所属分类已关闭" }
@@ -125,7 +127,7 @@ private struct PracticeTarget: NSViewRepresentable {
             if e.type == .keyDown {
                 if e.keyCode == 53 { end(); return nil }
                 guard !e.modifierFlags.isDisjoint(with: [.command, .control, .option])
-                    || [36, 51, 96, 115, 119, 120].contains(e.keyCode) else { return e }
+                    || Chord.names[Int(e.keyCode)]?.hasPrefix("F")==true || [36, 51, 96, 115, 119, 120].contains(e.keyCode) else { return e }
                 if e.isARepeat { return nil }
             } else if !view.bounds.contains(view.convert(e.locationInWindow, from: nil)) {
                 if e.type != .scrollWheel { end() }

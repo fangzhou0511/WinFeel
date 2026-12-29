@@ -13,6 +13,8 @@ final class TapSequence {
     private var pressed = Set<Int>()
     private var repeating = Set<Int>()
     private var switching = false
+    private var hold:CGEventFlags = .maskAlternate
+    var useArrows:()->Bool = {false}
 
     init(decide: @escaping (TapInput) -> TapPlan, dispatch: @escaping (String) -> Void) {
         self.decide = decide
@@ -35,10 +37,11 @@ final class TapSequence {
         let flags = event.flags
         switch type {
         case .flagsChanged:
-            if switching && !flags.contains(.maskAlternate) {
+            if switching && !flags.contains(hold) {
                 let key = event.getIntegerValueField(.keyboardEventKeycode)
                 switching = false
-                dispatch(key == 58 || key == 61 ? "commit" : "cancel")
+                let keys:[Int64] = hold == .maskAlternate ? [58,61] : hold == .maskCommand ? [54,55] : [59,62]
+                dispatch(keys.contains(key) ? "commit" : "cancel")
             }
             return true // Never take ownership of a modifier.
         case .scrollWheel:
@@ -83,8 +86,15 @@ final class TapSequence {
                 pressed.insert(key)
                 return false
             }
+            if switching && flags.contains(hold) && (123...126).contains(key) && useArrows() {
+                pressed.insert(key)
+                dispatch(key == 123 || key == 126 ? "reverse":"switch")
+                return false
+            }
             let plan = decide(.reading(key, flags))
-            if case .switchStep(let reverse) = plan, key == 48, flags.contains(.maskAlternate) {
+            if case .switchStep(let reverse) = plan {
+                hold = flags.intersection([.maskAlternate,.maskCommand,.maskControl])
+                guard !hold.isEmpty else {return true}
                 switching = true
                 pressed.insert(key)
                 dispatch(reverse ? "reverse" : "switch")

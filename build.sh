@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 mkdir -p .build
 common=(-swift-version 5 -target "$(uname -m)-apple-macosx15.0" -parse-as-library)
 if [[ "${1:-}" == test || "${1:-}" == preview ]]; then
+  if [[ "$*" == *--bench* ]]; then common+=(-O); fi
   xcrun swiftc "${common[@]}" -D TESTING Sources/*/*.swift Tests/*/*.swift Tests/Main.swift -o .build/WinFeelTests
   .build/WinFeelTests "$@"
   exit 0

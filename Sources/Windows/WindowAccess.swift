@@ -134,7 +134,7 @@ final class WindowAccess {
         visible().contains { $0.pid == window.pid && WindowLayout.matches($0.frame, frame) }
     }
 
-    func choices(originPID: pid_t, displays: [WindowDisplay], ticket: WindowTicket) throws -> [WindowChoice] {
+    func choices(originPID: pid_t, displays: [WindowDisplay], ticket: WindowTicket, filters:Set<Extra> = []) throws -> [WindowChoice] {
         let deadline = ProcessInfo.processInfo.systemUptime + 0.65
         guard ticket.active, AXIsProcessTrusted(), let origin = Self.focused(originPID) else {
             throw WindowLayoutError("无法确认当前窗口，未执行切换。")
@@ -144,6 +144,7 @@ final class WindowAccess {
         var candidates: [(choice: WindowChoice, rank: Int, z: Int)] = []
         let pids = [originPID] + recent.map(\.pid) + order.map(\.pid)
         for pid in pids where visited.insert(pid).inserted {
+            if filters.contains(.sameApp) && pid != originPID {continue}
             #if LIVE_QA
             // In automated switching tests, never activate a user's existing window.
             guard pid == originPID else { continue }
@@ -164,7 +165,7 @@ final class WindowAccess {
                 var owner: pid_t = 0
                 guard AXUIElementGetPid(window, &owner) == .success, owner == pid else { continue }
                 let ref = WindowReference(pid: pid, ax: window)
-                guard let info = Self.inspect(ref, displays: displays, readTitle: true),
+                guard let info = Self.inspect(ref, displays: displays, readTitle: !filters.contains(.hideTitles)),
                       let z = order.firstIndex(where: { $0.pid == pid && WindowLayout.matches($0.frame, info.frame) }),
                       !grouped.contains(where: { $0.0.window == ref }) else { continue }
                 let display = WindowDisplay.containing(info.frame, in: displays)
@@ -191,7 +192,9 @@ final class WindowAccess {
         guard result.first?.window == origin, result.count > 1 else {
             throw WindowLayoutError("当前桌面没有可安全切换的其他普通窗口。")
         }
-        return result
+        let filtered = filters.contains(.sameDisplay) ? result.filter { $0.display == result.first?.display } : result
+        guard filtered.count>1 else {throw WindowLayoutError("当前筛选范围内没有其他窗口。")}
+        return filtered
     }
 
     func activate(_ target: WindowReference, from origin: WindowReference, displays: [WindowDisplay],
@@ -228,8 +231,17 @@ final class WindowAccess {
         throw WindowLayoutError("应用未确认焦点，已停止切换。")
     }
 
+    static func beginDrag(pid:pid_t,point:CGPoint,displays:[WindowDisplay])->DragStart? {
+        guard let ref=focused(pid),let frame=inspect(ref,displays:displays)?.frame,
+              frame.contains(point), (5...34).contains(point.y-frame.minY),
+              point.x-frame.minX>75,frame.maxX-point.x>8,
+              visible().first(where:{$0.frame.contains(point)})?.pid==pid,
+              writable(ref.ax,kAXPositionAttribute),writable(ref.ax,kAXSizeAttribute) else {return nil}
+        return DragStart(window:ref,frame:frame,point:point,displays:displays)
+    }
+
     func perform(_ action: String, pid: pid_t, displays: [WindowDisplay], ticket: WindowTicket,
-                 submitted: TimeInterval, expectedClose: WindowReference?) throws {
+                 submitted: TimeInterval, expectedClose: WindowReference?, drag:(DragStart,CGPoint,SnapZone,WindowDisplay)? = nil) throws {
         let deadline = submitted + 0.55
         guard ticket.active, AXIsProcessTrusted(), ProcessInfo.processInfo.systemUptime < submitted + 0.2,
               let ref = Self.focused(pid), let info = Self.inspect(ref, displays: displays),
@@ -265,7 +277,15 @@ final class WindowAccess {
            displays.contains(where: { $0.id == saved.source.id }) {
             layouts.removeAll { $0.window == ref }
         }
-        let plan = try WindowLayout.plan(action, frame: info.frame, saved: saved, displays: displays)
+        let plan:WindowLayout.Operation
+        if let (initial,end,zone,display)=drag {
+            guard ref==initial.window, initial.moved(to:end,current:info.frame),
+                  let source=WindowDisplay.containing(initial.frame,in:displays) else {return}
+            let target=zone.frame(display)
+            plan = .resize(target,.init(original:initial.frame,source:source,placement:.zone(zone),lastWritten:target))
+        } else {
+            plan = try WindowLayout.plan(action, frame: info.frame, saved: saved, displays: displays)
+        }
         switch plan {
         case .minimize:
             guard Self.writable(ref.ax, kAXMinimizedAttribute), confirmed() else {

@@ -8,6 +8,8 @@ final class InputTap {
     private let dispatch: (String) -> Void
     private let failure: (String) -> Void
     private var worker: TapWorker?
+    var pointer: ((CGEventType,CGEvent)->Void)?
+    var arrows:()->Bool = {false}
 
     init(decide: @escaping (TapInput) -> TapPlan, dispatch: @escaping (String) -> Void,
          failure: @escaping (String) -> Void) {
@@ -19,7 +21,10 @@ final class InputTap {
     func start() -> Bool {
         precondition(Thread.isMainThread)
         guard worker == nil else { return true }
-        let next = TapWorker(sequence: TapSequence(decide: decide, dispatch: dispatch))
+        let sequence=TapSequence(decide:decide,dispatch:dispatch)
+        sequence.useArrows=arrows
+        let next = TapWorker(sequence:sequence)
+        next.pointer=pointer
         next.owner = self
         guard next.install() else { return false }
         worker = next
@@ -49,6 +54,7 @@ final class InputTap {
 fileprivate final class TapWorker {
     weak var owner: InputTap?
     private let sequence: TapSequence
+    var pointer: ((CGEventType,CGEvent)->Void)?
     private var port: CFMachPort?
     private var loop: CFRunLoop?
     private var reason = "输入服务已断开，请检查辅助功能权限后重试。"
@@ -59,7 +65,7 @@ fileprivate final class TapWorker {
 
     func install() -> Bool {
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .scrollWheel,
-                                    .otherMouseDown, .otherMouseDragged, .otherMouseUp]
+                                    .otherMouseDown, .otherMouseDragged, .otherMouseUp, .leftMouseDown, .leftMouseDragged, .leftMouseUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | CGEventMask(1) << $1.rawValue }
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
@@ -80,6 +86,10 @@ fileprivate final class TapWorker {
                     return Unmanaged.passUnretained(event)
                 }
                 #endif
+                if type == .leftMouseDown || type == .leftMouseDragged || type == .leftMouseUp {
+                    worker.pointer?(type,event)
+                    return Unmanaged.passUnretained(event)
+                }
                 let forward = autoreleasepool {
                     worker.sequence.forward(type, event) { $0.tapPostEvent(proxy) }
                 }

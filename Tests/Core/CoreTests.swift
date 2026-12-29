@@ -122,6 +122,29 @@ func runCoreTests() throws {
         try requireCore(only.runningIDs == [id], "\(id) independent activation")
         try requireCore(only.canTrackWindows == ["switch", "reverse"].contains(id), "\(id) window tracking")
         try item.check(only, item.expected, "only this switch enabled")
+        if id != "wheel" {
+            var custom=only
+            custom.winKey = .none
+            let key=Chord(40,[.maskControl,.maskShift])
+            let event=TapInput.reading(key.code,key.flags)
+            custom.options.bindings[id]=key
+            try custom.validate()
+            try item.check(custom,item.expected,"custom key",input:event)
+            try item.check(custom,.pass,"old key released")
+            try item.check(custom,.pass,"custom temporary block",input:event,blocked:true)
+            try item.check(custom,screens.contains(id) ? .pass:item.expected,"custom screen",input:event,hasScreen:false)
+            custom.exclude(app,for:id,true)
+            try item.check(custom,.pass,"custom app exclusion",input:event)
+            custom.exclude(app,for:id,false)
+            custom.winKey = .right
+            custom.options.suspended.insert(id)
+            try item.check(custom,item.expected,"suspended uses default")
+            try item.check(custom,.pass,"suspended custom",input:event)
+            custom.options.suspended.remove(id)
+            custom.set(.custom,false)
+            try item.check(custom,item.expected,"custom module off")
+            try item.check(custom,.pass,"custom module off releases key",input:event)
+        }
         try item.check(only, .pass, "temporary block", blocked: true)
         try item.check(only, screens.contains(id) ? .pass : item.expected, "single screen", hasScreen: false)
         for kind in [FocusKind.secure, .unknown, .dialog] {

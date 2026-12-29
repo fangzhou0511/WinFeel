@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum Page: Hashable {
-    case overview, group(Int), practice, devices, exceptions, general
+    case overview, group(Int), practice, devices, exceptions, general, profiles, tuning
 }
 
 struct RootView: View {
@@ -54,6 +54,11 @@ struct RootView: View {
             } else {
                 Welcome(model:model)
             }
+        }.onChange(of:model.requestPage) {
+            if let page=model.requestPage {
+                route(page=="profiles" ? .profiles:.tuning)
+                model.requestPage=nil
+            }
         }.frame(minWidth:850,minHeight:545).tint(brand)
     }
     private func nav(_ dest:Page,_ name:String,_ icon:String,_ count:String? = nil) -> some View {
@@ -73,7 +78,7 @@ struct RootView: View {
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:11) {
                 AppMark(size:32)
-                Text("Win手感").font(.system(size:18,weight:.bold))
+                Text("Win手感 for Mac").font(.system(size:16,weight:.bold))
             }.padding(.leading,9).padding(.vertical,17)
             ScrollView {
                 VStack(alignment:.leading,spacing:3) {
@@ -85,6 +90,8 @@ struct RootView: View {
                         nav(.group(index),Feature.groups[index],Feature.icons[index],count)
                     }
                     section("管理")
+                    nav(.profiles,"预设与备份","square.stack")
+                    nav(.tuning,"功能与诊断","gauge.with.dots.needle.50percent")
                     nav(.practice,"试用区","play.circle")
                     nav(.devices,"设备与校准","slider.horizontal.3")
                     nav(.exceptions,"应用例外","checkmark.shield")
@@ -135,6 +142,8 @@ struct RootView: View {
             actions(nil)
         } else {
             switch page {
+            case .profiles: ProfilesView(model:model)
+            case .tuning: TuningView(model:model)
             case .overview: Overview(model:model,route:route)
             case .group(let i): actions(i)
             case .practice: PracticeView(model:model)
@@ -159,7 +168,7 @@ struct RootView: View {
                 .replacingOccurrences(of:"control",with:"ctrl").replacingOccurrences(of:"option",with:"alt")
                 .replacingOccurrences(of:"⌥",with:"alt").replacingOccurrences(of:"⌃",with:"ctrl")
         }
-        let terms = [f.title,f.shortcut,f.keyLabel(model.prefs.winKey),f.keywords,Feature.groups[f.group]]
+        let terms = [f.title,f.shortcut,model.prefs.label(f),f.keywords,Feature.groups[f.group]]
         return terms.contains {normalize($0).contains(normalize(query))} || query.isEmpty
     }
     private func actions(_ group:Int?) -> some View {
@@ -179,7 +188,9 @@ struct RootView: View {
                     }.controlSize(.large)
                 }
             }
-            if items.contains(where: \.needsWin) && model.prefs.winKey == .none {
+            if group == 3 {ZonesView(model:model)}
+            if group == 2 {SwitchOptions(model:model)}
+            if items.contains(where: {$0.needsWin && model.prefs.binding($0.id)==nil}) && model.prefs.winKey == .none {
                 HStack {
                     Label("先选择哪个键用作 Win，已选的组合才会生效。",systemImage:"keyboard")
                     Spacer()
